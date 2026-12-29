@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## V5.3.1
+
+* Add support for `scrcpy-server` v5.1 (`vdName`) and v5.2 (`vdDesktopMode`), normalize trailing `.0` version aliases (`5.1.0` -> `5.1`, `5.2.0` -> `5.2`), export `DEFAULT_SCRCPY_VERSION`, and update default scrcpy version to `5.2`.
+* Add APK metadata extraction (`tasks/apkMeta.ts`) and device cleanup/app management tasks (`tasks/hideApps.ts`, `tasks/tvCleanup.ts`).
+* Refactor device client instantiation in host device commands and tracker.
+
 ## V5.3.0
 
 ### Breaking changes
