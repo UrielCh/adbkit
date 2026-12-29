@@ -12,6 +12,7 @@ import Utils from '../../utils.js';
 import { KeyCodes } from '../../keycode.js';
 import Stats from '../../sync/stats.js';
 import {
+  DEFAULT_SCRCPY_VERSION,
   type MotionEvent,
   MotionEventMap,
   OrientationMap,
@@ -21,7 +22,7 @@ import {
 } from './ScrcpyConst.js';
 import { Point, ScrcpyOptions, H264Configuration, VideoStreamFramePacket, VideoRecordOptions, VideoRecordResult } from './ScrcpyModels.js';
 import { downloadScrcpyServer, getDefaultScrcpyJarPath } from './ScrcpyDownload.js';
-import { buildScrcpyStartupLine, parseScrcpyVersionParts } from './ScrcpyStartupArgs.js';
+import { buildScrcpyStartupLine, normalizeScrcpyVersion, parseScrcpyVersionParts } from './ScrcpyStartupArgs.js';
 import { readDeviceMessage, readScrcpyVideoStream } from './ScrcpyProtocol.js';
 import {
   buildBackOrScreenOnMessage,
@@ -122,7 +123,7 @@ export default class Scrcpy extends EventEmitter {
     this.config = {
       scid: '0' + Math.random().toString(16).substring(2, 9),
       noAudio: true, // disable audio TMP
-      version: '5.0.1',
+      version: DEFAULT_SCRCPY_VERSION,
       autoDownload: true,
       maxSize: 600,
       maxFps: 0,
@@ -142,6 +143,7 @@ export default class Scrcpy extends EventEmitter {
       powerOffScreenOnClose: false,
       ...config,
     };
+    this.config.version = normalizeScrcpyVersion(this.config.version) as ScrcpyOptions['version'];
     this._name = new Promise<string>((resolve) => (this.setName = resolve));
     this._width = new Promise<number>((resolve) => {
       this.setWidth = (w) => {
@@ -714,9 +716,9 @@ export default class Scrcpy extends EventEmitter {
    * List available video encoders reported by the device for scrcpy.
    *
    * @param deviceClient DeviceClient instance
-   * @param scrcpyVersion Scrcpy server version (default: '3.0')
+   * @param scrcpyVersion Scrcpy server version (default: '5.2')
    */
-  static async listEncoders(deviceClient: DeviceClient, scrcpyVersion: ScrcpyOptions['version'] = '3.0'): Promise<string[]> {
+  static async listEncoders(deviceClient: DeviceClient, scrcpyVersion: ScrcpyOptions['version'] = DEFAULT_SCRCPY_VERSION): Promise<string[]> {
     const scrcpy = new Scrcpy(deviceClient, {
       version: scrcpyVersion,
       encoderName: '_', // intentionally invalid to trigger encoder listing

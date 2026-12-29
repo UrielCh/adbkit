@@ -8,7 +8,7 @@ export interface ScrcpyOptions {
      * scrcpy id since V 2.0
      */
     scid: string;
-    version: "1.20" | "1.24" | "2.7" | "3.0" | "3.1" | "3.2" | "3.3" | "3.3.1" | "3.3.4" | "4.0" | "4.1" | "5.0" | "5.0.1" | `${number}.${number}` | `${number}.${number}.${number}`;
+    version: "1.20" | "1.24" | "2.7" | "3.0" | "3.1" | "3.2" | "3.3" | "3.3.1" | "3.3.4" | "4.0" | "4.1" | "5.0" | "5.0.1" | "5.1" | "5.2" | `${number}.${number}` | `${number}.${number}.${number}`;
     /**
      * maxSize         (integer, multiple of 8) 0
      * Max width
@@ -104,6 +104,18 @@ export interface ScrcpyOptions {
      * Set false to move apps to main display on close (--no-vd-destroy-content).
      */
     vdDestroyContent?: boolean;
+    /**
+     * vdName since scrcpy 5.1
+     * Custom name for the virtual display created by scrcpy (defaults to "scrcpy" on server).
+     * Must not be empty.
+     */
+    vdName?: string;
+    /**
+     * vdDesktopMode since scrcpy 5.2
+     * Make the virtual display eligible for desktop mode on Android 17+ (defaults to false on server).
+     * Incompatible with vdSystemDecorations=false.
+     */
+    vdDesktopMode?: boolean;
     /**
      * displayImePolicy since scrcpy 3.2
      * Policy for displaying IME (soft keyboard) on secondary/virtual displays: "local", "fallback", or "hide"

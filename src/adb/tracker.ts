@@ -1,10 +1,10 @@
 import { AdbPrematureEOFError } from './errors.js';
 import EventEmitter from 'node:events';
 import Device from '../models/Device.js';
-import HostDevicesCommand from './command/host/HostDevicesCommand.js';
-import HostDevicesWithPathsCommand from './command/host/HostDevicesWithPathsCommand.js';
+import type HostDevicesCommand from './command/host/HostDevicesCommand.js';
+import type HostDevicesWithPathsCommand from './command/host/HostDevicesWithPathsCommand.js';
+import type HostTrackDevicesCommand from './command/host/HostTrackDevicesCommand.js';
 import TrackerChangeSet from '../models/TrackerChangeSet.js';
-import { HostTrackDevicesCommand } from './command/host/index.js';
 
 /**
  * enforce EventEmitter typing

@@ -3,16 +3,15 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import prebuilds from '@u4/minicap-prebuilt';
-import { createClient, Utils } from '../../src/index.js';
+import { createClient, DEFAULT_SCRCPY_VERSION, downloadScrcpyServer, Utils } from '../../src/index.js';
 import type DeviceClient from '../../src/adb/DeviceClient.js';
 import type Scrcpy from '../../src/adb/thirdparty/scrcpy/Scrcpy.js';
 
-const SCRCPY_VERSION = '3.3.1';
+const SCRCPY_VERSION = DEFAULT_SCRCPY_VERSION;
 const REMOTE_JAR = `/data/local/tmp/scrcpy-server-v${SCRCPY_VERSION}.jar`;
 
 async function withScrcpy(device: DeviceClient, action: (scrcpy: Scrcpy) => Promise<void>): Promise<void> {
-  const localJar = prebuilds.getScrcpyJar(SCRCPY_VERSION);
+  const localJar = await downloadScrcpyServer(SCRCPY_VERSION);
   const localSize = (await fs.stat(localJar)).size;
   let existing;
   try {

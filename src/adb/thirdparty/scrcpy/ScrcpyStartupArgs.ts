@@ -17,10 +17,20 @@ const ORIENTATION_TO_CAPTURE: ReadonlyMap<number, string> = new Map<number, stri
 ]);
 
 /**
- * Parse a scrcpy server version string (e.g. `'v5.0.1'` or `'3'`) into numeric parts and a padded sortable string.
+ * Normalize a scrcpy version string to match upstream Genymobile/scrcpy naming:
+ * strips a leading `'v'` and omits a trailing `.0` patch segment on 3-part versions
+ * (e.g. `'v5.1.0'` -> `'5.1'`, `'5.2.0'` -> `'5.2'`, `'5.0.1'` -> `'5.0.1'`).
+ */
+export function normalizeScrcpyVersion(version: string): string {
+  const withoutPrefix = version.trim().replace(/^v/i, '');
+  return withoutPrefix.replace(/^(\d+\.\d+)\.0$/, '$1');
+}
+
+/**
+ * Parse a scrcpy server version string (e.g. `'v5.2'` or `'3'`) into numeric parts and a padded sortable string.
  */
 export function parseScrcpyVersionParts(version: string): ParsedScrcpyVersion {
-  const rawVersion = version.replace(/^v/i, '');
+  const rawVersion = normalizeScrcpyVersion(version);
   const versionParts = rawVersion.split('.').map((part) => {
     const n = Number(part);
     return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0;
@@ -78,6 +88,8 @@ function pushV3PlusOrientationAndDisplayArgs(
     newDisplay,
     vdSystemDecorations,
     vdDestroyContent,
+    vdName,
+    vdDesktopMode,
     displayImePolicy,
     screenOffTimeout,
     flexDisplay,
@@ -109,6 +121,12 @@ function pushV3PlusOrientationAndDisplayArgs(
   }
   if (versionInfo.strVersion >= '03.01.00' && vdDestroyContent !== undefined) {
     args.push(`vd_destroy_content=${vdDestroyContent}`);
+  }
+  if (versionInfo.strVersion >= '05.02.00' && vdDesktopMode !== undefined) {
+    args.push(`vd_desktop_mode=${vdDesktopMode}`);
+  }
+  if (versionInfo.strVersion >= '05.01.00' && vdName) {
+    args.push(`vd_name=${vdName}`);
   }
   if (versionInfo.strVersion >= '03.02.00' && displayImePolicy) {
     args.push(`display_ime_policy=${displayImePolicy}`);
@@ -245,8 +263,10 @@ export function buildScrcpyStartupLine(
   const envAssignment = `CLASSPATH=${shellEscapeArg(jarDest)}`;
   const args: Array<string | number | boolean> = ['app_process', '/', 'com.genymobile.scrcpy.Server'];
 
+  const normalizedVersion = normalizeScrcpyVersion(config.version);
+
   // V2.2 is the only version that expects a v prefix
-  args.push(versionInfo.strVersion === '02.02.00' ? `v${config.version}` : config.version);
+  args.push(versionInfo.strVersion === '02.02.00' ? `v${normalizedVersion}` : normalizedVersion);
 
   if (versionInfo.major < 2) {
     pushV1Args(args, config);

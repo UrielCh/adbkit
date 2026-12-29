@@ -1,7 +1,8 @@
+import { DEFAULT_SCRCPY_VERSION } from '../src/adb/thirdparty/scrcpy/ScrcpyConst.js';
 import { downloadScrcpyServer, parseScrcpyVersion } from '../src/adb/thirdparty/scrcpy/ScrcpyDownload.js';
 
 async function main() {
-  const arg1 = process.argv[2] || 'https://github.com/Genymobile/scrcpy/releases/tag/v3.0';
+  const arg1 = process.argv[2] || `https://github.com/Genymobile/scrcpy/releases/tag/v${DEFAULT_SCRCPY_VERSION}`;
   const destPath = process.argv[3];
   const force = process.argv.includes('--force') || process.argv.includes('-f');
 

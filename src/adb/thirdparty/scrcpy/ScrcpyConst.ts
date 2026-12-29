@@ -1,5 +1,7 @@
 
 
+export const DEFAULT_SCRCPY_VERSION = '5.2' as const;
+
 // Action from android.view.MotionEvent
 // https://github.com/aosp-mirror/platform_frameworks_base/blob/master/core/java/android/view/MotionEvent.java
 export const MotionEventMap = {

@@ -31,7 +31,42 @@ describe('Scrcpy 3.0 Support & Backwards Compatibility', () => {
   } as unknown as DeviceClient;
 
   describe('parseScrcpyVersion', () => {
+    it('should default to latest scrcpy version (5.2) when versionOrUrl is omitted or generic', () => {
+      expect(parseScrcpyVersion()).to.deep.equal({ version: '5.2' });
+      expect(parseScrcpyVersion('https://example.com/custom-server.jar')).to.deep.equal({
+        version: '5.2',
+        customUrl: 'https://example.com/custom-server.jar',
+      });
+    });
+
+    it('should download scrcpy-server v5.2 by default when no version is specified (mocked)', async () => {
+      const payload = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02, 0x03, 0x04]);
+      const fetchStub = sinon.stub(globalThis, 'fetch').resolves(
+        new Response(payload, { status: 200, headers: { 'content-length': String(payload.byteLength) } })
+      );
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scrcpy-default-dl-'));
+      try {
+        const downloadedFile = await downloadScrcpyServer(undefined, { destDir: tmpDir, force: true });
+        expect(fetchStub.calledOnce).to.be.true;
+        expect(fetchStub.firstCall.args[0]).to.equal(
+          'https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2'
+        );
+        expect(downloadedFile).to.equal(path.join(tmpDir, 'scrcpy-server-v5.2.jar'));
+      } finally {
+        fetchStub.restore();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+
     it('should parse simple version string', () => {
+      expect(parseScrcpyVersion('5.2')).to.deep.equal({ version: '5.2' });
+      expect(parseScrcpyVersion('v5.2')).to.deep.equal({ version: '5.2' });
+      expect(parseScrcpyVersion('5.2.0')).to.deep.equal({ version: '5.2' });
+      expect(parseScrcpyVersion('v5.2.0')).to.deep.equal({ version: '5.2' });
+      expect(parseScrcpyVersion('5.1')).to.deep.equal({ version: '5.1' });
+      expect(parseScrcpyVersion('v5.1')).to.deep.equal({ version: '5.1' });
+      expect(parseScrcpyVersion('5.1.0')).to.deep.equal({ version: '5.1' });
+      expect(parseScrcpyVersion('v5.1.0')).to.deep.equal({ version: '5.1' });
       expect(parseScrcpyVersion('5.0.1')).to.deep.equal({ version: '5.0.1' });
       expect(parseScrcpyVersion('v5.0.1')).to.deep.equal({ version: '5.0.1' });
       expect(parseScrcpyVersion('5.0')).to.deep.equal({ version: '5.0' });
@@ -56,6 +91,18 @@ describe('Scrcpy 3.0 Support & Backwards Compatibility', () => {
     });
 
     it('should parse GitHub release tag URL', () => {
+      expect(parseScrcpyVersion('https://github.com/Genymobile/scrcpy/releases/tag/v5.2')).to.deep.equal({
+        version: '5.2',
+      });
+      expect(parseScrcpyVersion('https://github.com/Genymobile/scrcpy/releases/tag/v5.2.0')).to.deep.equal({
+        version: '5.2',
+      });
+      expect(parseScrcpyVersion('https://github.com/Genymobile/scrcpy/releases/tag/v5.1')).to.deep.equal({
+        version: '5.1',
+      });
+      expect(parseScrcpyVersion('https://github.com/Genymobile/scrcpy/releases/tag/v5.1.0')).to.deep.equal({
+        version: '5.1',
+      });
       expect(parseScrcpyVersion('https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1')).to.deep.equal({
         version: '5.0.1',
       });
@@ -103,6 +150,7 @@ describe('Scrcpy 3.0 Support & Backwards Compatibility', () => {
       const p = getDefaultScrcpyJarPath('3.0');
       expect(p).to.be.a('string');
       expect(p).to.include('scrcpy-server-v3.0.jar');
+      expect(getDefaultScrcpyJarPath('5.2.0')).to.include('scrcpy-server-v5.2.jar');
     });
 
     it('should fall back to XDG_CACHE_HOME when prebuilt dir is not writable and jar is missing', () => {
@@ -187,7 +235,7 @@ describe('Scrcpy 3.0 Support & Backwards Compatibility', () => {
       }
     });
 
-    const scrcpyVersions = ['5.0.1', '5.0', '4.1', '4.0', '3.3.4', '3.3', '3.2', '3.1', '3.0'];
+    const scrcpyVersions = ['5.2', '5.1', '5.0.1', '5.0', '4.1', '4.0', '3.3.4', '3.3', '3.2', '3.1', '3.0'];
 
     for (const version of scrcpyVersions) {
       it(`should download scrcpy-server v${version} binary from release URL (mocked)`, async () => {
@@ -232,18 +280,121 @@ describe('Scrcpy 3.0 Support & Backwards Compatibility', () => {
         }
       });
     }
+
+    for (const [alias, canonical] of [['5.1.0', '5.1'], ['5.2.0', '5.2']] as const) {
+      it(`should normalize v${alias} to upstream v${canonical} release URL (mocked)`, async () => {
+        const payload = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02, 0x03, 0x04]);
+        const fetchStub = sinon.stub(globalThis, 'fetch').resolves(
+          new Response(payload, { status: 200, headers: { 'content-length': String(payload.byteLength) } })
+        );
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `scrcpy-alias-${alias}-`));
+        try {
+          const downloadedFile = await downloadScrcpyServer(`v${alias}`, {
+            destDir: tmpDir,
+            force: true,
+          });
+
+          expect(fetchStub.calledOnce).to.be.true;
+          expect(fetchStub.firstCall.args[0]).to.equal(
+            `https://github.com/Genymobile/scrcpy/releases/download/v${canonical}/scrcpy-server-v${canonical}`
+          );
+          expect(downloadedFile).to.equal(path.join(tmpDir, `scrcpy-server-v${canonical}.jar`));
+        } finally {
+          fetchStub.restore();
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      });
+    }
   });
 
   describe('Scrcpy startup command generation', () => {
-    it('should generate v5.0.1 startup line by default', () => {
+    it('should generate v5.2 startup line by default', () => {
       const scrcpy = new Scrcpy(dummyClient);
-      const line = scrcpy.getStartupLine('/data/local/tmp/scrcpy-server-v5.0.1.jar');
+      const line = scrcpy.getStartupLine('/data/local/tmp/scrcpy-server-v5.2.jar');
 
-      expect(line).to.include('com.genymobile.scrcpy.Server 5.0.1');
+      expect(line).to.include('com.genymobile.scrcpy.Server 5.2');
       expect(line).to.include('video_source=display');
       expect(line).to.include('scid=');
       // In scrcpy 3.0+, lock_video_orientation is removed
       expect(line).to.not.include('lock_video_orientation');
+    });
+
+    it('should generate v5.2 startup line with vdDesktopMode, vdName, and v4+/v5 options', () => {
+      const scrcpy = new Scrcpy(dummyClient, {
+        version: '5.2',
+        newDisplay: '1920x1080/160',
+        vdName: 'My Virtual Display',
+        vdDesktopMode: true,
+        videoCodec: 'h265',
+        ignoreVideoEncoderConstraints: false,
+        flexDisplay: true,
+        keepActive: true,
+      });
+      const line = scrcpy.getStartupLine('/data/local/tmp/scrcpy-server-v5.2.jar');
+
+      expect(line).to.include('com.genymobile.scrcpy.Server 5.2');
+      expect(line).to.include('new_display=1920x1080/160');
+      expect(line).to.include("'vd_name=My Virtual Display'");
+      expect(line).to.include('vd_desktop_mode=true');
+      expect(line).to.include('video_codec=h265');
+      expect(line).to.include('ignore_video_encoder_constraints=false');
+      expect(line).to.include('flex_display=true');
+      expect(line).to.include('keep_active=true');
+      expect(line).to.not.include('lock_video_orientation');
+    });
+
+    it('should generate v5.1 startup line with vdName and omit vdDesktopMode', () => {
+      const scrcpy = new Scrcpy(dummyClient, {
+        version: '5.1',
+        newDisplay: '1024x768/160',
+        vdName: 'mydisplay',
+        vdDesktopMode: true,
+      });
+      const line = scrcpy.getStartupLine('/data/local/tmp/scrcpy-server-v5.1.jar');
+
+      expect(line).to.include('com.genymobile.scrcpy.Server 5.1');
+      expect(line).to.include('new_display=1024x768/160');
+      expect(line).to.include('vd_name=mydisplay');
+      expect(line).to.not.include('vd_desktop_mode');
+    });
+
+    it('should normalize 5.1.0 and 5.2.0 versions to upstream 5.1 and 5.2 in startup lines', () => {
+      const scrcpy51 = new Scrcpy(dummyClient, {
+        version: '5.1.0',
+        vdName: 'vd51',
+        vdDesktopMode: true,
+      });
+      const line51 = scrcpy51.getStartupLine('/data/local/tmp/scrcpy-server-v5.1.jar');
+      expect(line51).to.include('com.genymobile.scrcpy.Server 5.1 ');
+      expect(line51).to.include('vd_name=vd51');
+      expect(line51).to.not.include('vd_desktop_mode');
+
+      const scrcpy52 = new Scrcpy(dummyClient, {
+        version: '5.2.0',
+        vdName: 'vd52',
+        vdDesktopMode: true,
+      });
+      const line52 = scrcpy52.getStartupLine('/data/local/tmp/scrcpy-server-v5.2.jar');
+      expect(line52).to.include('com.genymobile.scrcpy.Server 5.2 ');
+      expect(line52).to.include('vd_name=vd52');
+      expect(line52).to.include('vd_desktop_mode=true');
+    });
+
+    it('should omit empty vdName on v5.2 and omit v5.1+/v5.2+ options on v5.0.1', () => {
+      const scrcpyEmpty = new Scrcpy(dummyClient, {
+        version: '5.2',
+        vdName: '',
+      });
+      expect(scrcpyEmpty.getStartupLine('/data/local/tmp/scrcpy-server-v5.2.jar')).to.not.include('vd_name');
+
+      const scrcpyOld = new Scrcpy(dummyClient, {
+        version: '5.0.1',
+        vdName: 'ignored',
+        vdDesktopMode: true,
+      });
+      const oldLine = scrcpyOld.getStartupLine('/data/local/tmp/scrcpy-server-v5.0.1.jar');
+      expect(oldLine).to.not.include('vd_name');
+      expect(oldLine).to.not.include('vd_desktop_mode');
     });
 
     it('should generate v3.0 startup line when version is 3.0', () => {

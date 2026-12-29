@@ -7,6 +7,7 @@ import pc from 'picocolors';
 
 import adb, {
   DeviceClient,
+  DEFAULT_SCRCPY_VERSION,
   ScrcpyOptions,
   Utils,
 } from '../src/index.js';
@@ -170,7 +171,7 @@ async function recordWithEncoding(
   encoding: EncodingConfig,
   outputDir: string,
   durationSec = 4,
-  scrcpyVersion: ScrcpyOptions['version'] = '3.0'
+  scrcpyVersion: ScrcpyOptions['version'] = DEFAULT_SCRCPY_VERSION
 ): Promise<string | null> {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const targetMp4Path = path.join(outputDir, `record_${encoding.id}_${timestamp}.mp4`);

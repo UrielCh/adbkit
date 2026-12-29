@@ -5,6 +5,8 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import prebuilds from '@u4/minicap-prebuilt';
+import { DEFAULT_SCRCPY_VERSION } from './ScrcpyConst.js';
+import { normalizeScrcpyVersion } from './ScrcpyStartupArgs.js';
 
 export interface ScrcpyDownloadOptions {
   /**
@@ -36,33 +38,32 @@ export interface ScrcpyDownloadOptions {
 /**
  * Extract clean version string from version or GitHub release URL.
  * Supports:
- * - "3.0", "v3.0", "2.7", etc.
- * - "https://github.com/Genymobile/scrcpy/releases/tag/v3.0"
- * - "https://github.com/Genymobile/scrcpy/releases/tag/3.0"
- * - "https://github.com/Genymobile/scrcpy/releases/download/v3.0/scrcpy-server-v3.0"
+ * - "5.2", "v5.2", "3.0", "2.7", etc.
+ * - "https://github.com/Genymobile/scrcpy/releases/tag/v5.2"
+ * - "https://github.com/Genymobile/scrcpy/releases/tag/5.2"
+ * - "https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2"
  */
-export function parseScrcpyVersion(versionOrUrl = '3.0'): { version: string; customUrl?: string } {
+export function parseScrcpyVersion(versionOrUrl: string = DEFAULT_SCRCPY_VERSION): { version: string; customUrl?: string } {
   const trimmed = versionOrUrl.trim();
   if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-    // Pure version number, strip leading 'v' if present
-    const cleanVersion = trimmed.replace(/^v/i, '');
-    return { version: cleanVersion };
+    // Pure version number, strip leading 'v' and trailing '.0' patch if present
+    return { version: normalizeScrcpyVersion(trimmed) };
   }
 
-  // Handle GitHub tag URL: https://github.com/Genymobile/scrcpy/releases/tag/v3.0
+  // Handle GitHub tag URL: https://github.com/Genymobile/scrcpy/releases/tag/v5.2
   const tagMatch = trimmed.match(/\/releases\/tag\/v?([0-9]+(?:\.[0-9]+)+)/i);
   if (tagMatch) {
-    return { version: tagMatch[1] };
+    return { version: normalizeScrcpyVersion(tagMatch[1]) };
   }
 
-  // Handle GitHub download URL: https://github.com/Genymobile/scrcpy/releases/download/v3.0/scrcpy-server-v3.0
+  // Handle GitHub download URL: https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2
   const downloadMatch = trimmed.match(/\/releases\/download\/v?([0-9]+(?:\.[0-9]+)+)/i);
   if (downloadMatch) {
-    return { version: downloadMatch[1], customUrl: trimmed };
+    return { version: normalizeScrcpyVersion(downloadMatch[1]), customUrl: trimmed };
   }
 
-  // Generic URL, fallback default version 3.0
-  return { version: '3.0', customUrl: trimmed };
+  // Generic URL, fallback default version
+  return { version: DEFAULT_SCRCPY_VERSION, customUrl: trimmed };
 }
 
 function isWritableDir(dirPath: string): boolean {
@@ -89,9 +90,10 @@ export function getUserScrcpyCacheDir(): string {
  * Determine default destination file path for a given version.
  */
 export function getDefaultScrcpyJarPath(version: string): string {
+  const normalizedVersion = normalizeScrcpyVersion(version);
   // First preference: see if @u4/minicap-prebuilt path already exists or its directory is writable
   try {
-    const prebuiltPath = prebuilds.getScrcpyJar(version);
+    const prebuiltPath = prebuilds.getScrcpyJar(normalizedVersion);
     const parentDir = path.dirname(prebuiltPath);
     if (fs.existsSync(prebuiltPath) || (fs.existsSync(parentDir) && isWritableDir(parentDir))) {
       return prebuiltPath;
@@ -101,20 +103,20 @@ export function getDefaultScrcpyJarPath(version: string): string {
   }
 
   // Fallback: user cache directory ($XDG_CACHE_HOME or ~/.cache/@u4/adbkit/scrcpy)
-  return path.join(getUserScrcpyCacheDir(), `scrcpy-server-v${version}.jar`);
+  return path.join(getUserScrcpyCacheDir(), `scrcpy-server-v${normalizedVersion}.jar`);
 }
 
 /**
  * Download scrcpy-server binary from GitHub releases.
- * Default release page: https://github.com/Genymobile/scrcpy/releases/tag/v3.0
- * Direct asset URL: https://github.com/Genymobile/scrcpy/releases/download/v3.0/scrcpy-server-v3.0
+ * Default release page: https://github.com/Genymobile/scrcpy/releases/tag/v5.2
+ * Direct asset URL: https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2
  *
- * @param versionOrUrl Version string (e.g. "3.0") or release URL (e.g. "https://github.com/Genymobile/scrcpy/releases/tag/v3.0")
+ * @param versionOrUrl Version string (e.g. "5.2") or release URL (e.g. "https://github.com/Genymobile/scrcpy/releases/tag/v5.2")
  * @param options Download options (destination path/dir, force, onProgress)
  * @returns Absolute path to downloaded jar file
  */
 export async function downloadScrcpyServer(
-  versionOrUrl = '3.0',
+  versionOrUrl: string = DEFAULT_SCRCPY_VERSION,
   options: ScrcpyDownloadOptions = {}
 ): Promise<string> {
   const { version, customUrl } = parseScrcpyVersion(versionOrUrl);

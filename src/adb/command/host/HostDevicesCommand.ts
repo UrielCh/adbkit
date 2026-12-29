@@ -1,6 +1,5 @@
 import Command from '../../command.js';
 import Device, { DeviceType } from '../../../models/Device.js';
-import DeviceClient from '../../DeviceClient.js';
 
 export default class HostDevicesCommand extends Command<Device[]> {
   async execute(): Promise<Device[]> {
@@ -24,7 +23,7 @@ export default class HostDevicesCommand extends Command<Device[]> {
         return {
           id,
           type: type as DeviceType,
-          getClient: () => new DeviceClient(this.connection.parent, id),
+          getClient: () => this.connection.parent.getDevice(id),
         };
       });
   }

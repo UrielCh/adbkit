@@ -1,6 +1,5 @@
 import Command from '../../command.js';
 import Device, { DeviceType } from '../../../models/Device.js';
-import DeviceClient from '../../DeviceClient.js';
 import Tracker from '../../tracker.js';
 
 export default class HostTrackDevicesCommand extends Command<Tracker> {
@@ -25,7 +24,7 @@ export default class HostTrackDevicesCommand extends Command<Tracker> {
         return {
           id,
           type: type as DeviceType,
-          getClient: () => new DeviceClient(this.connection.parent, id),
+          getClient: () => this.connection.parent.getDevice(id),
         };
       });
   }

@@ -17,11 +17,34 @@ import {
 } from '../../../src/adb/thirdparty/scrcpy/ScrcpyControlWriter.js';
 import { mapScrcpyCodec, parseVideoConfigPacket, readDeviceMessage } from '../../../src/adb/thirdparty/scrcpy/ScrcpyProtocol.js';
 import { parse_sequence_parameter_set } from '../../../src/adb/thirdparty/scrcpy/sps.js';
-import { buildScrcpyStartupLine, parseScrcpyVersionParts, shellEscapeArg } from '../../../src/adb/thirdparty/scrcpy/ScrcpyStartupArgs.js';
+import { buildScrcpyStartupLine, normalizeScrcpyVersion, parseScrcpyVersionParts, shellEscapeArg } from '../../../src/adb/thirdparty/scrcpy/ScrcpyStartupArgs.js';
 
 describe('Scrcpy decomposed modules', () => {
   describe('ScrcpyStartupArgs', () => {
+    it('normalizeScrcpyVersion should strip leading v and trailing .0 patch segment', () => {
+      expect(normalizeScrcpyVersion('5.2')).to.equal('5.2');
+      expect(normalizeScrcpyVersion('v5.2')).to.equal('5.2');
+      expect(normalizeScrcpyVersion('5.2.0')).to.equal('5.2');
+      expect(normalizeScrcpyVersion('v5.2.0')).to.equal('5.2');
+      expect(normalizeScrcpyVersion('5.1.0')).to.equal('5.1');
+      expect(normalizeScrcpyVersion('5.0.1')).to.equal('5.0.1');
+      expect(normalizeScrcpyVersion('2.2.0')).to.equal('2.2');
+      expect(normalizeScrcpyVersion('3')).to.equal('3');
+    });
+
     it('parseScrcpyVersionParts should parse standard and non-numeric strings cleanly', () => {
+      expect(parseScrcpyVersionParts('v5.2')).to.deep.equal({
+        major: 5,
+        minor: 2,
+        patch: 0,
+        strVersion: '05.02.00',
+      });
+      expect(parseScrcpyVersionParts('5.1.0')).to.deep.equal({
+        major: 5,
+        minor: 1,
+        patch: 0,
+        strVersion: '05.01.00',
+      });
       expect(parseScrcpyVersionParts('v5.0.1')).to.deep.equal({
         major: 5,
         minor: 0,
@@ -70,6 +93,38 @@ describe('Scrcpy decomposed modules', () => {
         '/data/local/tmp/scrcpy.jar',
       );
       expect(line).to.include('CLASSPATH=/data/local/tmp/scrcpy.jar app_process / com.genymobile.scrcpy.Server 4.1 scid=12345678');
+
+      const v52Info = parseScrcpyVersionParts('5.2.0');
+      const v52Line = buildScrcpyStartupLine(
+        {
+          scid: '12345678',
+          noAudio: true,
+          version: '5.2.0',
+          maxSize: 800,
+          maxFps: 60,
+          flip: false,
+          bitrate: 4000000,
+          lockedVideoOrientation: -1,
+          tunnelForward: true,
+          tunnelDelay: 1000,
+          crop: '',
+          sendFrameMeta: true,
+          control: true,
+          displayId: 0,
+          showTouches: false,
+          stayAwake: true,
+          codecOptions: '',
+          encoderName: '',
+          powerOffScreenOnClose: false,
+          vdName: 'Desktop VD',
+          vdDesktopMode: true,
+        },
+        v52Info,
+        '/data/local/tmp/scrcpy-server-v5.2.jar',
+      );
+      expect(v52Line).to.include('com.genymobile.scrcpy.Server 5.2 scid=12345678');
+      expect(v52Line).to.include("'vd_name=Desktop VD'");
+      expect(v52Line).to.include('vd_desktop_mode=true');
     });
   });
 

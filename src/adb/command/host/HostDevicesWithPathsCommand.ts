@@ -1,6 +1,5 @@
 import Command from '../../command.js';
 import DeviceWithPath from '../../../models/DeviceWithPath.js';
-import DeviceClient from '../../DeviceClient.js';
 import { isDeviceType } from '../../../models/Device.js';
 
 
@@ -34,7 +33,7 @@ export default class HostDevicesWithPathsCommand extends Command<DeviceWithPath[
         model,
         device,
         transportId,
-        getClient: () => new DeviceClient(this.connection.parent, id),
+        getClient: () => this.connection.parent.getDevice(id),
       })
     }
     return devices;

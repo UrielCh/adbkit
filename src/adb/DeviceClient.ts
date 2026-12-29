@@ -8,7 +8,7 @@ import Connection from './connection.js';
 import Sync from './sync.js';
 import ProcStat from './proc/stat.js';
 
-import { HostTransportCommand } from './command/host/index.js';
+import HostTransportCommand from './command/host/HostTransportCommand.js';
 import * as hostCmd from './command/host-transport/index.js';
 import {
   AttachCommand,
