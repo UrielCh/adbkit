@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## V5.3.2
+
+* Improve ya-webadb USB recovery and transport error handling: detect USB transport errors (`isUsbTransportError`), close raw USB handles on disconnect/failure, reset the WebUSB device manager and retry once on `syncDevices` and `getDeviceAdb`, and refresh active trackers.
+* Replace stale `Adb` instances when a USB device re-enumerates at a new USB address or handle while preserving active connections on the same address, and prefer a dedicated `new usb.WebUSB({ allowAllDevices: true })` instance.
+* Handle `adbInstance.disconnected` via `.then(..., ...)` instead of `.finally(...)` in `usbConnector` and `tcpBridge` to avoid unhandled rejections and propagate disconnect errors.
+* Add unit tests covering ya-webadb USB transport error recovery, re-enumeration replacement, and retry with a fresh WebUSB manager.
+
 ## V5.3.1
 
 * Add support for `scrcpy-server` v5.1 (`vdName`) and v5.2 (`vdDesktopMode`), normalize trailing `.0` version aliases (`5.1.0` -> `5.1`, `5.2.0` -> `5.2`), export `DEFAULT_SCRCPY_VERSION`, and update default scrcpy version to `5.2`.

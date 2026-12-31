@@ -59,6 +59,7 @@ export interface UsbRawDeviceLike {
   bus?: string | number;
   address?: number;
   ports?: number[];
+  handle?: unknown;
   productName?: string | null;
   manufacturerName?: string | null;
   serialNumber?: string | null;

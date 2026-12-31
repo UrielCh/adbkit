@@ -765,4 +765,268 @@ describe('ya-webadb integration', () => {
       expect(ended).to.equal(true);
     });
   });
+
+  describe('USB fault & reboot recovery', () => {
+    it('handles rejected adbInstance.disconnected (transferIn Fault) without unhandledRejection, resets WebUSB, and rediscovers rebooted device', async () => {
+      const { modules } = createMockYaWebAdbModules();
+      let rejectDisconnected!: (err: Error) => void;
+      let rawCloseCount = 0;
+      let webUsbConstructions = 0;
+      let deviceManagerConstructions = 0;
+      let currentAddress = 26;
+
+      const makeDevice = (address: number): WebUsbDeviceLike => ({
+        serial: '55896aa4',
+        name: 'OnePlus Generic System',
+        raw: {
+          bus: 5,
+          address,
+          productName: 'OnePlus Generic System',
+          opened: true,
+          close: async () => {
+            rawCloseCount += 1;
+          },
+        },
+        connect: async () => ({
+          readable: new globalThis.ReadableStream(),
+          writable: new globalThis.WritableStream(),
+        }),
+      });
+
+      const BaseAdb = modules.adb.Adb;
+      modules.adb.Adb = class extends BaseAdb {
+        constructor(transport: AdbTransportLike) {
+          super(transport);
+          this.disconnected = new Promise<void>((_resolve, reject) => {
+            rejectDisconnected = reject;
+          });
+        }
+      };
+
+      modules.usb = {
+        WebUSB: class {
+          constructor() {
+            webUsbConstructions += 1;
+          }
+        },
+      };
+
+      modules.webusb = {
+        AdbDaemonWebUsbDeviceManager: class {
+          constructor() {
+            deviceManagerConstructions += 1;
+          }
+          async getDevices() {
+            return currentAddress === 0 ? [] : [makeDevice(currentAddress)];
+          }
+          async trackDevices() {
+            return {
+              current: [],
+              onDeviceAdd: () => () => {},
+              onDeviceRemove: () => () => {},
+              onListChange: () => () => {},
+              close: () => {},
+            };
+          }
+        },
+      };
+
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', onUnhandled);
+
+      try {
+        setYaWebAdbLoader(async () => modules);
+        const manager = YaWebAdbManager.getInstance();
+
+        // 1. Initial connection at usb:5:26
+        const firstAdb = await manager.getDeviceAdb('55896aa4');
+        expect(firstAdb).to.exist;
+        expect(webUsbConstructions).to.equal(1);
+        expect(deviceManagerConstructions).to.equal(1);
+
+        // 2. Simulate phone reboot: transferIn Fault rejects adbInstance.disconnected
+        const fault = Object.assign(new Error('transferIn error: Fault'), { code: 'GenericFailure' });
+        rejectDisconnected(fault);
+        await new Promise((r) => setTimeout(r, 20));
+
+        expect(unhandled).to.have.lengthOf(0);
+        expect(rawCloseCount).to.equal(1);
+
+        // 3. Phone comes back at new USB address usb:5:27 -> syncDevices resets WebUSB & restores state 'device'
+        currentAddress = 27;
+        const devices = await manager.syncDevices();
+        expect(webUsbConstructions).to.equal(2);
+        expect(deviceManagerConstructions).to.equal(2);
+        expect(devices).to.have.lengthOf(1);
+        expect(devices[0].serial).to.equal('55896aa4');
+        expect(devices[0].path).to.equal('usb:5:27');
+        expect(devices[0].state).to.equal('device');
+
+        // 4. Subsequent commands reconnect cleanly to the new USB handle
+        const secondAdb = await manager.getDeviceAdb('55896aa4');
+        expect(secondAdb).to.not.equal(firstAdb);
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    });
+
+    it('resets WebUSB device manager and retries once when getDevices throws a USB error', async () => {
+      const { modules, mockUsbDevices } = createMockYaWebAdbModules();
+      let managerCount = 0;
+      modules.usb = {
+        WebUSB: class {},
+      };
+      modules.webusb = {
+        AdbDaemonWebUsbDeviceManager: class {
+          private readonly id: number;
+          constructor() {
+            managerCount += 1;
+            this.id = managerCount;
+          }
+          async getDevices() {
+            if (this.id === 1) {
+              throw new Error('LIBUSB_ERROR_IO');
+            }
+            return mockUsbDevices;
+          }
+          async trackDevices() {
+            return {
+              current: mockUsbDevices,
+              onDeviceAdd: () => () => {},
+              onDeviceRemove: () => () => {},
+              onListChange: () => () => {},
+              close: () => {},
+            };
+          }
+        },
+      };
+
+      setYaWebAdbLoader(async () => modules);
+      const devices = await YaWebAdbManager.getInstance().syncDevices();
+      expect(managerCount).to.equal(2);
+      expect(devices).to.have.lengthOf(1);
+      expect(devices[0].serial).to.equal('MOCK_SERIAL_1');
+    });
+
+    it('replaces a stale adb instance when a device re-enumerates on a new USB address, but preserves it on the same address', async () => {
+      const { modules } = createMockYaWebAdbModules();
+      let closedCount = 0;
+      let currentAddress = 10;
+
+      const BaseAdb = modules.adb.Adb;
+      modules.adb.Adb = class extends BaseAdb {
+        override async close() {
+          closedCount += 1;
+        }
+      };
+
+      modules.webusb = {
+        AdbDaemonWebUsbDeviceManager: class {
+          async getDevices() {
+            return [{
+              serial: 'REBOOT_1',
+              name: 'Phone',
+              raw: {
+                bus: 5,
+                address: currentAddress,
+                productName: 'Phone',
+                opened: false,
+                close: async () => {},
+              },
+              connect: async () => ({
+                readable: new globalThis.ReadableStream(),
+                writable: new globalThis.WritableStream(),
+              }),
+            }];
+          }
+          async trackDevices() {
+            return {
+              current: [],
+              onDeviceAdd: () => () => {},
+              onDeviceRemove: () => () => {},
+              onListChange: () => () => {},
+              close: () => {},
+            };
+          }
+        },
+      };
+
+      setYaWebAdbLoader(async () => modules);
+      const manager = YaWebAdbManager.getInstance();
+
+      const adb1 = await manager.getDeviceAdb('REBOOT_1');
+      // Same USB address (even with a new wrapper object) must keep the active connection
+      await manager.syncDevices();
+      expect(closedCount).to.equal(0);
+      expect(await manager.getDeviceAdb('REBOOT_1')).to.equal(adb1);
+
+      // Re-enumerated at a new USB address must close the stale connection and reconnect
+      currentAddress = 11;
+      await manager.syncDevices();
+      expect(closedCount).to.equal(1);
+      const adb2 = await manager.getDeviceAdb('REBOOT_1');
+      expect(adb2).to.not.equal(adb1);
+    });
+
+    it('retries getDeviceAdb once with a fresh WebUSB manager when connect fails with a USB transport fault', async () => {
+      const { modules } = createMockYaWebAdbModules();
+      let managerCount = 0;
+      let connectCalls = 0;
+
+      modules.usb = {
+        WebUSB: class {},
+      };
+      modules.webusb = {
+        AdbDaemonWebUsbDeviceManager: class {
+          private readonly id: number;
+          constructor() {
+            managerCount += 1;
+            this.id = managerCount;
+          }
+          async getDevices() {
+            const id = this.id;
+            return [{
+              serial: 'RETRY_USB_1',
+              name: 'Phone',
+              raw: {
+                bus: 5,
+                address: 20 + id,
+                productName: 'Phone',
+                opened: false,
+                close: async () => {},
+              },
+              connect: async () => {
+                connectCalls += 1;
+                if (id === 1) {
+                  throw Object.assign(new Error('transferIn error: Fault'), { code: 'GenericFailure' });
+                }
+                return {
+                  readable: new globalThis.ReadableStream(),
+                  writable: new globalThis.WritableStream(),
+                };
+              },
+            }];
+          }
+          async trackDevices() {
+            return {
+              current: [],
+              onDeviceAdd: () => () => {},
+              onDeviceRemove: () => () => {},
+              onListChange: () => () => {},
+              close: () => {},
+            };
+          }
+        },
+      };
+
+      setYaWebAdbLoader(async () => modules);
+      const adb = await YaWebAdbManager.getInstance().getDeviceAdb('RETRY_USB_1');
+      expect(adb).to.exist;
+      expect(managerCount).to.equal(2);
+      expect(connectCalls).to.equal(2);
+    });
+  });
 });

@@ -300,9 +300,10 @@ export async function connectTcpDevice(params: ConnectTcpDeviceParams): Promise<
       },
     };
 
-    void adbInstance.disconnected.finally(() => {
-      onDisconnected(adbInstance);
-    });
+    void adbInstance.disconnected.then(
+      () => onDisconnected(adbInstance),
+      () => onDisconnected(adbInstance),
+    );
 
     return entry;
   } catch (err) {

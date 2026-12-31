@@ -14,7 +14,7 @@ import {
 } from './types.js';
 import type { YaWebAdbSocket } from './socket.js';
 import { bridgeNetAndAdbSocket, connectTcpDevice } from './tcpBridge.js';
-import { ensureUsbDeviceConnected, formatUsbPath, wrapUsbDeviceClose } from './usbConnector.js';
+import { ensureUsbDeviceConnected, formatUsbPath, isUsbTransportError, wrapUsbDeviceClose } from './usbConnector.js';
 import { YaWebAdbForwardManager } from './forwardManager.js';
 
 export { bridgeNetAndAdbSocket };
@@ -53,6 +53,8 @@ export class YaWebAdbManager {
   private usbInstance: UsbInstanceLike | null = null;
   private observer: WebUsbObserverLike | null = null;
   private observerDispose: (() => void) | null = null;
+  private trackerPort = 5037;
+  private usbResetPending = false;
 
   private async getModules(): Promise<YaWebAdbModules> {
     const mods = await loadYaWebAdb();
@@ -71,10 +73,26 @@ export class YaWebAdbManager {
     return this.credentialManager;
   }
 
-  private async getDeviceManager(): Promise<WebUsbDeviceManagerLike> {
+  private resetDeviceManager(): void {
+    if (this.observerDispose) {
+      this.observerDispose();
+    }
+    this.deviceManager = null;
+    this.usbInstance = null;
+    this.usbResetPending = false;
+  }
+
+  private async getDeviceManager(forceFresh = false): Promise<WebUsbDeviceManagerLike> {
+    if (forceFresh || this.usbResetPending) {
+      this.resetDeviceManager();
+    }
     if (!this.deviceManager) {
       const { webusb, usb } = await this.getModules();
-      this.usbInstance = usb.usb || (usb.WebUSB ? new usb.WebUSB({ allowAllDevices: true }) : usb.default?.usb) || null;
+      this.usbInstance =
+        (usb.WebUSB ? new usb.WebUSB({ allowAllDevices: true }) : null) ||
+        usb.usb ||
+        usb.default?.usb ||
+        null;
       if (!this.usbInstance) {
         throw new Error('USB instance is not available');
       }
@@ -83,16 +101,18 @@ export class YaWebAdbManager {
     return this.deviceManager!;
   }
 
-  private upsertUsbDevice(usbDev: WebUsbDeviceLike): ManagedDeviceInfo {
+  private upsertUsbDevice(usbDev: WebUsbDeviceLike): { entry: ManagedDeviceInfo; staleAdb?: AdbLike } {
     wrapUsbDeviceClose(usbDev, this.usbInstance);
     const serial = usbDev.serial || 'unknown';
+    const newPath = formatUsbPath(usbDev);
     let entry = this.devices.get(serial);
+    let staleAdb: AdbLike | undefined;
     if (!entry) {
       const modelFallback = sanitizeToken(usbDev.name || usbDev.raw?.productName, 'unknown');
       entry = {
         serial,
         state: 'device',
-        path: formatUsbPath(usbDev),
+        path: newPath,
         product: modelFallback,
         model: modelFallback,
         device: modelFallback,
@@ -103,10 +123,50 @@ export class YaWebAdbManager {
       };
       this.devices.set(serial, entry);
     } else {
-      entry.usbDevice = usbDev;
-      entry.path = formatUsbPath(usbDev);
+      const prevRaw = entry.usbDevice?.raw;
+      const nextRaw = usbDev.raw;
+      const handleChanged =
+        prevRaw?.handle !== undefined &&
+        nextRaw?.handle !== undefined &&
+        prevRaw.handle !== nextRaw.handle;
+      const usbReplaced = entry.path !== newPath || handleChanged;
+      if (usbReplaced) {
+        if (entry.adb) {
+          staleAdb = entry.adb;
+          entry.adb = undefined;
+          entry.connectingPromise = undefined;
+        }
+        if (prevRaw?.opened && prevRaw !== nextRaw) {
+          void prevRaw.close().catch(() => {});
+        }
+        entry.usbDevice = usbDev;
+        entry.path = newPath;
+      } else if (!entry.adb && !entry.connectingPromise) {
+        entry.usbDevice = usbDev;
+        entry.path = newPath;
+      }
+      if (!entry.detached && !entry.adb && !entry.connectingPromise && entry.state === 'offline') {
+        entry.state = 'device';
+      }
     }
-    return entry;
+    return { entry, staleAdb };
+  }
+
+  private handleUsbDisconnected(entry: ManagedDeviceInfo, adbInstance: AdbLike, err?: unknown): void {
+    void this.removeReverseTunnels(adbInstance).catch(() => {});
+    if (err && isUsbTransportError(err)) {
+      debug('Resetting WebUSB device manager after USB transport error on %s: %s', entry.serial, (err as Error)?.message || err);
+      this.usbResetPending = true;
+      if (this.trackerListeners.size > 0) {
+        this.resetDeviceManager();
+        void this.ensureObserver(this.trackerPort)
+          .then(() => this.syncDevices(this.trackerPort))
+          .then(() => this.notifyTrackers())
+          .catch((refreshErr) => {
+            debug('USB recovery refresh failed: %s', (refreshErr as Error)?.message || refreshErr);
+          });
+      }
+    }
   }
 
   private ensureUsbConnected(entry: ManagedDeviceInfo, port = 5037, waitForAuth = true, stopNativeAdbServerOnUsbBusy = false): Promise<AdbLike | null> {
@@ -119,18 +179,30 @@ export class YaWebAdbManager {
       getCredentialManager: () => this.getCredentialManager(),
       getDeviceManager: () => this.getDeviceManager(),
       onStateChange: () => this.notifyTrackers(),
+      onDisconnected: (adbInstance, err) => this.handleUsbDisconnected(entry, adbInstance, err),
     });
   }
 
   public async syncDevices(port = 5037, connectUsb = false, stopNativeAdbServerOnUsbBusy = false): Promise<ManagedDeviceInfo[]> {
-    const devMgr = await this.getDeviceManager();
-    const usbDevices = await devMgr.getDevices();
+    let usbDevices: WebUsbDeviceLike[];
+    try {
+      const devMgr = await this.getDeviceManager();
+      usbDevices = await devMgr.getDevices();
+    } catch (err) {
+      debug('USB getDevices failed (%s); resetting WebUSB device manager and retrying once', (err as Error)?.message || err);
+      const freshDevMgr = await this.getDeviceManager(true);
+      usbDevices = await freshDevMgr.getDevices();
+    }
+
     const seenUsbSerials = new Set<string>();
 
     for (const usbDev of usbDevices) {
       const serial = usbDev.serial || 'unknown';
       seenUsbSerials.add(serial);
-      const entry = this.upsertUsbDevice(usbDev);
+      const { entry, staleAdb } = this.upsertUsbDevice(usbDev);
+      if (staleAdb) {
+        await this.closeAdbInstance(staleAdb);
+      }
       if (connectUsb && !entry.adb && !entry.detached) {
         await this.ensureUsbConnected(entry, port, false, stopNativeAdbServerOnUsbBusy);
       }
@@ -155,11 +227,30 @@ export class YaWebAdbManager {
       return entry.adb;
     }
     if (!entry.isTcp) {
-      const adb = await this.ensureUsbConnected(entry, port, true, stopNativeAdbServerOnUsbBusy);
-      if (!adb) {
-        throw new Error(`device '${serial}' is ${entry.state}`);
+      try {
+        const adb = await this.ensureUsbConnected(entry, port, true, stopNativeAdbServerOnUsbBusy);
+        if (!adb) {
+          throw new Error(`device '${serial}' is ${entry.state}`);
+        }
+        return adb;
+      } catch (err) {
+        if (!isUsbTransportError(err)) {
+          throw err;
+        }
+        debug('USB connect failed for %s (%s); resetting WebUSB device manager and retrying once', serial, (err as Error)?.message || err);
+        await this.closeDeviceAdb(entry);
+        this.resetDeviceManager();
+        await this.syncDevices(port);
+        const refreshed = this.devices.get(serial);
+        if (!refreshed || refreshed.detached) {
+          throw err;
+        }
+        const adb = await this.ensureUsbConnected(refreshed, port, true, stopNativeAdbServerOnUsbBusy);
+        if (!adb) {
+          throw new Error(`device '${serial}' is ${refreshed.state}`);
+        }
+        return adb;
       }
-      return adb;
     }
     throw new Error(`device '${serial}' is offline`);
   }
@@ -176,32 +267,36 @@ export class YaWebAdbManager {
     return entry;
   }
 
-  public async addTracker(listener: (devices: ManagedDeviceInfo[]) => void, port = 5037): Promise<() => void> {
-    this.trackerListeners.add(listener);
-    if (!this.observer) {
-      try {
-        const devMgr = await this.getDeviceManager();
-        this.observer = await devMgr.trackDevices();
-        const onDeviceChange = () => {
-          void this.syncDevices(port).then(() => this.notifyTrackers()).catch((err) => {
-            debug('USB device refresh failed: %s', (err as Error)?.message || err);
-          });
-        };
-        const unsubs = [
-          this.observer.onListChange(onDeviceChange),
-          this.observer.onDeviceAdd(onDeviceChange),
-          this.observer.onDeviceRemove(onDeviceChange),
-        ];
-        this.observerDispose = () => {
-          for (const unsub of unsubs) unsub();
-          this.observer?.close();
-          this.observer = null;
-          this.observerDispose = null;
-        };
-      } catch (err) {
-        debug('USB trackDevices failed: %s', (err as Error)?.message || err);
-      }
+  private async ensureObserver(port: number): Promise<void> {
+    if (this.observer) return;
+    try {
+      const devMgr = await this.getDeviceManager();
+      this.observer = await devMgr.trackDevices();
+      const onDeviceChange = () => {
+        void this.syncDevices(port).then(() => this.notifyTrackers()).catch((err) => {
+          debug('USB device refresh failed: %s', (err as Error)?.message || err);
+        });
+      };
+      const unsubs = [
+        this.observer.onListChange(onDeviceChange),
+        this.observer.onDeviceAdd(onDeviceChange),
+        this.observer.onDeviceRemove(onDeviceChange),
+      ];
+      this.observerDispose = () => {
+        for (const unsub of unsubs) unsub();
+        this.observer?.close();
+        this.observer = null;
+        this.observerDispose = null;
+      };
+    } catch (err) {
+      debug('USB trackDevices failed: %s', (err as Error)?.message || err);
     }
+  }
+
+  public async addTracker(listener: (devices: ManagedDeviceInfo[]) => void, port = 5037): Promise<() => void> {
+    this.trackerPort = port;
+    this.trackerListeners.add(listener);
+    await this.ensureObserver(port);
 
     return () => {
       this.trackerListeners.delete(listener);
@@ -252,13 +347,23 @@ export class YaWebAdbManager {
     return 'connected';
   }
 
+  private async closeAdbInstance(adb: AdbLike): Promise<void> {
+    await this.removeReverseTunnels(adb);
+    try {
+      await adb.close();
+    } catch {
+      // ignore
+    }
+  }
+
   private async closeDeviceAdb(entry: ManagedDeviceInfo): Promise<void> {
     const adb = entry.adb;
-    if (adb) await this.removeReverseTunnels(adb);
     entry.adb = undefined;
     entry.connectingPromise = undefined;
+    if (adb) {
+      await this.closeAdbInstance(adb);
+    }
     try {
-      await adb?.close();
       await entry.cleanup?.();
     } catch {
       // ignore
@@ -380,9 +485,7 @@ export class YaWebAdbManager {
   public async killAll(): Promise<void> {
     this.clearIdleTimer();
     this.reverseTunnels.clear();
-    if (this.observerDispose) {
-      this.observerDispose();
-    }
+    this.resetDeviceManager();
     this.forwardManager.closeAll();
     for (const entry of this.devices.values()) {
       await this.closeDeviceAdb(entry);

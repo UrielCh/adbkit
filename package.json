@@ -1,6 +1,6 @@
 {
     "name": "@u4/adbkit",
-    "version": "5.3.1",
+    "version": "5.3.2",
     "description": "A Typescript client for the Android Debug Bridge.",
     "type": "module",
     "keywords": [

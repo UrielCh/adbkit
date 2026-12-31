@@ -93,6 +93,13 @@ export function isUsbBusyError(err: unknown): boolean {
   return /busy|claimInterface|exclusive access|LIBUSB_ERROR_BUSY|borrowed mutably|registry id/i.test(str);
 }
 
+export function isUsbTransportError(err: unknown): boolean {
+  if (!err) return false;
+  const errObj = err as { name?: string; message?: string; code?: string };
+  const str = `${errObj.name || ''} ${errObj.code || ''} ${errObj.message || err}`;
+  return /transferIn|transferOut|GenericFailure|\bFault\b|LIBUSB_ERROR_|NotFoundError|NetworkError|InvalidStateError|disconnected|no such device|unable to open/i.test(str);
+}
+
 export interface UsbConnectContext {
   entry: ManagedDeviceInfo;
   port: number;
@@ -102,6 +109,7 @@ export interface UsbConnectContext {
   getCredentialManager: () => Promise<AdbCredentialManagerLike>;
   getDeviceManager: () => Promise<WebUsbDeviceManagerLike>;
   onStateChange: () => void;
+  onDisconnected?: (adbInstance: AdbLike, error?: unknown) => void;
 }
 
 /**
@@ -190,19 +198,34 @@ export async function ensureUsbDeviceConnected(ctx: UsbConnectContext): Promise<
         entry.device = sanitizeToken(adbInstance.banner.device, entry.device);
       }
 
-      void adbInstance.disconnected.finally(() => {
+      const handleDisconnected = (err?: unknown): void => {
+        if (err) {
+          debug('USB transport disconnected with error for %s: %s', entry.serial, (err as Error)?.message || err);
+        }
         if (entry.adb === adbInstance) {
           entry.adb = undefined;
           entry.connectingPromise = undefined;
           entry.state = 'offline';
+          if (usbDev.raw?.opened) {
+            void usbDev.raw.close().catch(() => {});
+          }
+          ctx.onDisconnected?.(adbInstance, err);
           ctx.onStateChange();
         }
-      });
+      };
+
+      void adbInstance.disconnected.then(
+        () => handleDisconnected(),
+        (err) => handleDisconnected(err),
+      );
 
       ctx.onStateChange();
       return adbInstance;
     })().catch((err) => {
       entry.connectingPromise = undefined;
+      if (isUsbTransportError(err) && entry.usbDevice?.raw?.opened) {
+        void entry.usbDevice.raw.close().catch(() => {});
+      }
       if (entry.state !== 'unauthorized') {
         entry.state = 'offline';
       }
